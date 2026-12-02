@@ -349,6 +349,52 @@ body {
 }
 
 /* Section Headers */
+.pinned-notes {
+    margin-bottom: 20px;
+}
+
+.pinned-notes[hidden] { display: none; }
+.pinned-notes h3 i { color: #7e22ce; margin-right: 5px; }
+.note-cards { display: grid; gap: 10px; }
+
+.note-card {
+    min-width: 0;
+    padding: 12px;
+    border: 1px solid #e9d5ff;
+    border-left: 4px solid #a855f7;
+    border-radius: var(--radius-md);
+    background: #fff;
+    box-shadow: var(--shadow-sm);
+    overflow-wrap: anywhere;
+}
+
+.note-card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.note-card h4 { min-width: 0; margin: 0; font-size: 15px; color: var(--clr-text-main); }
+.note-card-actions { display: flex; flex: none; gap: 4px; }
+.note-card-actions button {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    border-radius: 8px;
+    background: #f3e8ff;
+    color: #6b21a8;
+    cursor: pointer;
+}
+.note-card-actions button[aria-pressed="true"] { color: #fff; background: #7e22ce; }
+.note-card-actions .note-delete { color: #b91c1c; background: #fef2f2; }
+.note-card-actions button:focus-visible { outline: 2px solid #7e22ce; outline-offset: 2px; }
+.note-card-content { margin: 4px 0 8px; white-space: pre-wrap; color: #334155; font-size: 13px; }
+.pinned-notes .note-card-content { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.note-card small { font-size: 11px; color: var(--clr-text-muted); }
+
 .section-header {
     display: flex;
     justify-content: space-between;

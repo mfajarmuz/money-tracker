@@ -43,12 +43,14 @@ function addSessionToList(session) {
 document.addEventListener('DOMContentLoaded', () => {
 
 function showAuthScreen() {
+    setNotesAccount(null);
     document.getElementById('authScreen').style.display = '';
     document.getElementById('mainContent').style.display = 'none';
     document.getElementById('bottomNav').style.display = 'none';
 }
 
 function showApp(user) {
+    setNotesAccount(user.id);
     document.getElementById('authScreen').style.display = 'none';
     document.getElementById('mainContent').style.display = '';
     document.getElementById('bottomNav').style.display = '';
@@ -220,6 +222,8 @@ if (googleBtn) {
             // Only show app if we are not already showing it (avoids double initialization race condition)
             if (document.getElementById('mainContent').style.display === 'none') {
                 showApp(session.user);
+            } else {
+                setNotesAccount(session.user.id);
             }
         } else if (event === 'SIGNED_OUT') {
             showAuthScreen();
@@ -1311,87 +1315,168 @@ window.submitEditCategory = async function() {
 // ===========================
 
 window.notesList = [];
+let notesAccount = null;
+let notesRequest = null;
 
-async function getCurrentUserId() {
-    try {
-        const { data: { user } } = await sb.auth.getUser();
-        if (user && user.id) return user.id;
-    } catch(e) {}
-    return localStorage.getItem('mt_current_user_id') || 'guest';
+function setNotesAccount(userId) {
+    if (notesAccount === userId) return;
+    notesAccount = userId;
+    notesRequest = null;
+    window.notesList = [];
+    closeNoteModal();
+    window.renderNotes();
+    if (userId) void window.fetchNotes();
 }
 
-async function getLocalNotes() {
-    const userId = await getCurrentUserId();
+function readNotesStorage(prefix, userId) {
     try {
-        return JSON.parse(localStorage.getItem(`mt_notes_${userId}`) || '[]');
-    } catch(e) {
+        const value = JSON.parse(localStorage.getItem(`${prefix}${userId}`) || '[]');
+        return Array.isArray(value) ? value : [];
+    } catch {
         return [];
     }
 }
 
-async function saveLocalNotes(notes) {
-    const userId = await getCurrentUserId();
+function getLocalNotes(userId) {
+    return readNotesStorage('mt_notes_', userId);
+}
+
+function saveLocalNotes(userId, notes) {
     localStorage.setItem(`mt_notes_${userId}`, JSON.stringify(notes));
 }
 
-window.fetchNotes = async function() {
-    const listEl = document.getElementById('notesList');
-    if (listEl) {
-        listEl.innerHTML = '<div style="text-align:center; padding:20px; color:var(--clr-text-muted);"><i class="fa-solid fa-circle-notch fa-spin"></i> Memuat catatan...</div>';
-    }
+function getPinnedIds(userId) {
+    return new Set(readNotesStorage('mt_note_pins_', userId));
+}
 
-    let loadedNotes = [];
-    let isSupabaseSuccess = false;
-    const userId = await getCurrentUserId();
-
+function savePinnedIds(userId, ids) {
     try {
-        let query = sb.from('notes').select('*').order('updated_at', { ascending: false });
-        if (userId && userId !== 'guest') {
-            query = query.eq('user_id', userId);
-        }
-        const { data, error } = await query;
-        if (!error && data) {
-            loadedNotes = data;
-            isSupabaseSuccess = true;
+        localStorage.setItem(`mt_note_pins_${userId}`, JSON.stringify([...ids]));
+        return true;
+    } catch {
+        alert('Status pin tidak bisa disimpan di browser ini.');
+        return false;
+    }
+}
 
-            // Auto-sync offline/local notes created before SQL table was created
-            const localNotes = await getLocalNotes();
-            const unSynced = localNotes.filter(n => typeof n.id === 'string' && n.id.startsWith('local_'));
-            if (unSynced.length > 0 && userId && userId !== 'guest') {
-                for (const note of unSynced) {
-                    await sb.from('notes').insert([{
-                        judul: note.judul,
-                        isi: note.isi,
-                        user_id: userId,
-                        created_at: note.created_at || new Date().toISOString(),
-                        updated_at: note.updated_at || new Date().toISOString()
-                    }]);
+function toggleNotePin(id) {
+    if (!notesAccount || !window.notesList.some(n => n.id === id)) return;
+    const ids = getPinnedIds(notesAccount);
+    if (!ids.delete(id)) ids.add(id);
+    if (savePinnedIds(notesAccount, ids)) window.renderNotes();
+}
+
+function isLocalNote(id) {
+    return typeof id === 'string' && id.startsWith('local_');
+}
+
+window.fetchNotes = function() {
+    const userId = notesAccount;
+    if (!userId) return;
+    if (notesRequest) return notesRequest;
+    const listEl = document.getElementById('notesList');
+    if (listEl && !window.notesList.length) {
+        listEl.textContent = 'Memuat catatan…';
+    }
+    const request = Promise.resolve().then(async () => {
+        const isCurrent = () => notesRequest === request && notesAccount === userId;
+        let loadedNotes = getLocalNotes(userId);
+        try {
+            const { data, error } = await sb.from('notes').select('*').eq('user_id', userId).order('updated_at', { ascending: false });
+            if (!isCurrent()) return;
+            if (error) throw error;
+            loadedNotes = data || [];
+            // Replace a local ID only after Supabase returns the saved row.
+            for (const note of getLocalNotes(userId).filter(n => isLocalNote(n.id))) {
+                if (!isCurrent()) return;
+                try {
+                    const { data: rows, error: syncError } = await sb.from('notes').insert([{
+                        judul: note.judul, isi: note.isi, user_id: userId,
+                        created_at: note.created_at, updated_at: note.updated_at
+                    }]).select();
+                    if (syncError || !rows?.length) throw syncError || new Error('Missing synced note');
+                    // Complete bookkeeping for this specific account even if the active account switched during the request.
+                    const ids = getPinnedIds(userId);
+                    if (ids.delete(note.id)) {
+                        ids.add(rows[0].id);
+                        savePinnedIds(userId, ids);
+                    }
+                    saveLocalNotes(userId, getLocalNotes(userId).filter(n => n.id !== note.id));
+                    loadedNotes.unshift(rows[0]);
+                } catch (e) {
+                    console.warn('Catatan lokal belum tersinkron:', e);
+                    loadedNotes.push(note);
                 }
-                // Clear local un-synced items & re-fetch fresh Supabase notes
-                const freshLocal = localNotes.filter(n => !(typeof n.id === 'string' && n.id.startsWith('local_')));
-                await saveLocalNotes(freshLocal);
-                
-                const { data: refetchedData } = await sb.from('notes').select('*').eq('user_id', userId).order('updated_at', { ascending: false });
-                if (refetchedData) loadedNotes = refetchedData;
             }
+        } catch (e) {
+            console.warn('Supabase notes fetch fallback to local:', e);
         }
-    } catch (e) {
-        console.warn('Supabase notes fetch fallback to local:', e);
-    }
-
-    if (!isSupabaseSuccess) {
-        loadedNotes = await getLocalNotes();
-    }
-
-    window.notesList = loadedNotes;
-    window.renderNotes();
+        if (!isCurrent()) return;
+        window.notesList = loadedNotes;
+        window.renderNotes();
+    }).finally(() => {
+        if (notesRequest === request) notesRequest = null;
+    });
+    notesRequest = request;
+    return request;
 };
 
-window.renderNotes = function() {
-    const listEl = document.getElementById('notesList');
-    if (!listEl) return;
+function createNoteCard(note, pinned, dashboard) {
+    const title = note.judul || 'Tanpa Judul';
+    const card = document.createElement('article');
+    card.className = 'note-card';
+    const header = document.createElement('div');
+    header.className = 'note-card-header';
+    const heading = document.createElement('h4');
+    heading.textContent = title;
+    const actions = document.createElement('div');
+    actions.className = 'note-card-actions';
+    function button(icon, label, action) {
+        const el = document.createElement('button');
+        el.type = 'button';
+        el.title = el.ariaLabel = `${label}: ${title}`;
+        el.innerHTML = `<i class="fa-solid fa-${icon}" aria-hidden="true"></i>`;
+        el.addEventListener('click', action);
+        actions.append(el);
+        return el;
+    }
+    const pin = button('thumbtack', pinned ? 'Lepas pin' : 'Pin catatan', () => {
+        const hadFocus = document.activeElement === pin;
+        toggleNotePin(note.id);
+        if (hadFocus && !pin.isConnected) {
+            if (dashboard) {
+                const next = document.querySelector('#pinnedNotesList button');
+                (next || document.querySelector('#dashboard .recent-transactions .view-all'))?.focus();
+            } else {
+                document.getElementById('notesList').querySelectorAll('.note-card')[index]?.querySelector('button')?.focus();
+            }
+        }
+    });
+    const index = window.notesList.indexOf(note);
+    pin.setAttribute('aria-pressed', String(pinned));
+    button('pen', 'Edit catatan', () => openNoteModal(note.id));
+    if (!dashboard) button('trash-can', 'Hapus catatan', () => window.handleDeleteNote(note.id)).classList.add('note-delete');
+    header.append(heading, actions);
+    const content = document.createElement('p');
+    content.className = 'note-card-content';
+    content.textContent = note.isi || '';
+    const date = document.createElement('small');
+    date.textContent = new Date(note.updated_at || note.created_at || Date.now()).toLocaleString('id-ID', {
+        day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
+    });
+    card.append(header, content, date);
+    return card;
+}
 
-    const notes = window.notesList || [];
+window.renderNotes = function() {
+    const notes = window.notesList;
+    const pins = getPinnedIds(notesAccount);
+    const pinned = notes.filter(n => pins.has(n.id));
+    const section = document.getElementById('pinnedNotes');
+    document.getElementById('pinnedNotesList').replaceChildren(...pinned.map(n => createNoteCard(n, true, true)));
+    section.hidden = pinned.length === 0;
+
+    const listEl = document.getElementById('notesList');
     if (notes.length === 0) {
         listEl.innerHTML = `
             <div style="text-align:center; padding: 40px 20px; background: white; border-radius: var(--radius-md); box-shadow: var(--shadow-sm);">
@@ -1406,33 +1491,7 @@ window.renderNotes = function() {
         return;
     }
 
-    listEl.innerHTML = notes.map(n => {
-        const dateObj = new Date(n.updated_at || n.created_at || Date.now());
-        const formattedDate = dateObj.toLocaleDateString('id-ID', {
-            day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
-        });
-
-        const safeTitle = (n.judul || 'Tanpa Judul').replace(/</g, "&lt;").replace(/>/g, "&gt;");
-        const safeContent = (n.isi || '').replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, '<br>');
-
-        return `
-            <div class="card" style="background: white; padding: 16px; border-radius: var(--radius-md); box-shadow: var(--shadow-sm); border-left: 4px solid #a855f7; position: relative;">
-                <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 8px;">
-                    <h4 style="font-size: 15px; font-weight: 700; color: var(--clr-text-main); margin: 0; padding-right: 60px; word-break: break-word;">${safeTitle}</h4>
-                    <div style="position: absolute; top: 16px; right: 16px; display: flex; gap: 8px;">
-                        <button type="button" onclick="openNoteModal('${n.id}')" style="background: rgba(168, 85, 247, 0.1); color: #a855f7; border: none; width: 30px; height: 30px; border-radius: 6px; cursor: pointer; display: flex; align-items: center; justify-content: center;"><i class="fa-solid fa-pen" style="font-size: 12px;"></i></button>
-                        <button type="button" onclick="handleDeleteNote('${n.id}')" style="background: rgba(239, 68, 68, 0.1); color: #ef4444; border: none; width: 30px; height: 30px; border-radius: 6px; cursor: pointer; display: flex; align-items: center; justify-content: center;"><i class="fa-solid fa-trash-can" style="font-size: 12px;"></i></button>
-                    </div>
-                </div>
-                <div style="font-size: 13px; color: #334155; line-height: 1.5; margin-bottom: 12px; word-break: break-word;">
-                    ${safeContent}
-                </div>
-                <div style="font-size: 11px; color: var(--clr-text-muted); display: flex; align-items: center; gap: 4px;">
-                    <i class="fa-regular fa-clock"></i> ${formattedDate}
-                </div>
-            </div>
-        `;
-    }).join('');
+    listEl.replaceChildren(...notes.map(n => createNoteCard(n, pins.has(n.id), false)));
 };
 
 window.handleSaveNote = async function(event) {
@@ -1448,54 +1507,55 @@ window.handleSaveNote = async function(event) {
 
     if (!judul) return;
 
+    const userId = notesAccount;
+    if (!userId) return;
     const now = new Date().toISOString();
-    const userId = await getCurrentUserId();
-    let isSupabaseDone = false;
-
+    const existing = window.notesList.find(n => n.id === id);
+    if (id && !existing) return;
     try {
-        if (id) {
-            let updateQuery = sb.from('notes').update({ judul, isi, updated_at: now }).eq('id', id);
-            if (userId && userId !== 'guest') updateQuery = updateQuery.eq('user_id', userId);
-            const { error } = await updateQuery;
-            if (!error) isSupabaseDone = true;
+        if (id && isLocalNote(id)) {
+            saveLocalNotes(userId, getLocalNotes(userId).map(n => n.id === id ? { ...n, judul, isi, updated_at: now } : n));
+        } else if (id) {
+            const { error } = await sb.from('notes').update({ judul, isi, updated_at: now }).eq('id', id).eq('user_id', userId);
+            if (error) throw error;
         } else {
-            const { data, error } = await sb.from('notes').insert([{ judul, isi, user_id: userId !== 'guest' ? userId : null, created_at: now, updated_at: now }]).select();
-            if (!error) isSupabaseDone = true;
+            const row = { judul, isi, user_id: userId, created_at: now, updated_at: now };
+            try {
+                const { error } = await sb.from('notes').insert([row]);
+                if (error) throw error;
+            } catch {
+                const newNote = { ...row, id: 'local_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7) };
+                saveLocalNotes(userId, [newNote, ...getLocalNotes(userId)]);
+            }
         }
-    } catch(e) {
-        console.warn('Supabase note save error, using local fallback:', e);
+    } catch (e) {
+        if (notesAccount === userId) alert('Gagal menyimpan catatan: ' + e.message);
+        return;
     }
-
-    // Keep localStorage in sync per user
-    let localNotes = await getLocalNotes();
-    if (id) {
-        localNotes = localNotes.map(n => n.id === id ? { ...n, judul, isi, updated_at: now } : n);
-    } else {
-        const newNote = { id: 'local_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5), judul, isi, user_id: userId, created_at: now, updated_at: now };
-        localNotes.unshift(newNote);
-    }
-    await saveLocalNotes(localNotes);
-
+    if (notesAccount !== userId) return;
+    await notesRequest;
+    if (notesAccount !== userId) return;
     closeNoteModal();
     await window.fetchNotes();
 };
 
 window.handleDeleteNote = async function(id) {
-    if (!confirm('Apakah kamu yakin ingin menghapus catatan ini?')) return;
-
-    const userId = await getCurrentUserId();
-
+    const userId = notesAccount;
+    if (!userId || !window.notesList.some(n => n.id === id) || !confirm('Apakah kamu yakin ingin menghapus catatan ini?')) return;
     try {
-        let deleteQuery = sb.from('notes').delete().eq('id', id);
-        if (userId && userId !== 'guest') deleteQuery = deleteQuery.eq('user_id', userId);
-        await deleteQuery;
-    } catch(e) {
-        console.warn('Supabase delete note fallback:', e);
+        if (isLocalNote(id)) {
+            saveLocalNotes(userId, getLocalNotes(userId).filter(n => n.id !== id));
+        } else {
+            const { error } = await sb.from('notes').delete().eq('id', id).eq('user_id', userId);
+            if (error) throw error;
+        }
+    } catch (e) {
+        if (notesAccount === userId) alert('Gagal menghapus catatan: ' + e.message);
+        return;
     }
-
-    let localNotes = await getLocalNotes();
-    localNotes = localNotes.filter(n => n.id !== id);
-    await saveLocalNotes(localNotes);
-
-    await window.fetchNotes();
+    const ids = getPinnedIds(userId);
+    if (ids.delete(id)) savePinnedIds(userId, ids);
+    if (notesAccount !== userId) return;
+    await notesRequest;
+    if (notesAccount === userId) await window.fetchNotes();
 };
