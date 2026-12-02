@@ -1585,6 +1585,21 @@ body {
     box-shadow: 0 2px 5px rgba(0,0,0,0.1);
 }
 
+/* Frozen balance and transaction type */
+.balance-breakdown { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0 auto 12px; width: 100%; }
+.balance-breakdown > div, .frozen-balance-details { padding: 10px; border-radius: 12px; background: rgba(255,255,255,.16); color: #fff; }
+.balance-breakdown > div { display: grid; align-content: start; gap: 4px; }
+.frozen-balance-details summary { cursor: pointer; }
+.frozen-balance-details summary strong { display: block; margin-top: 4px; }
+.frozen-balance-details ul { list-style: none; margin: 8px 0 0; padding: 0; font-size: 12px; }
+.frozen-balance-details li + li { margin-top: 6px; }
+.frozen-balance-details button { width: 100%; padding: 8px; border: 0; border-radius: 6px; background: #fff; color: #312e81; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.balance-breakdown span { font-size: 12px; }
+.balance-breakdown strong { font-size: 16px; overflow-wrap: anywhere; }
+.type-selector-numpad .type-radio input:checked + .type-btn.bekukan-btn { background: #fff; color: #4338ca; box-shadow: 0 2px 5px rgba(0,0,0,.1); }
+#transactionModal .amount-display.text-frozen { color: #4338ca; }
+#freezeHint { font-size: 12px; margin: 4px 0; color: #4338ca; }
+
 /* === RESPONSIVE MEDIA QUERIES UNTUK HP KECIL (360px atau layar pendek) === */
 @media (max-width: 380px) {
     .numpad-btn {

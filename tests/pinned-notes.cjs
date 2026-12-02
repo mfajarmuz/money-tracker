@@ -37,7 +37,7 @@ function stubSupabase() {
             let filters = {}, action = 'select', payload, returning = false;
             const matches = row => Object.entries(filters).every(([key,value]) => row[key] === value);
             const query = {
-                eq(key,value) { filters[key] = value; return this; }, order() { return this; },
+                eq(key,value) { filters[key] = value; return this; }, order() { return this; }, range() { return this; },
                 select() { returning = true; return this; }, delete() { action = 'delete'; return this; },
                 insert(values) { action = 'insert'; payload = values; return this; },
                 update(values) { action = 'update'; payload = values; return this; },

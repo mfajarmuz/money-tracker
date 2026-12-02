@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Money Tracker</title>
     <link rel="stylesheet" href="vendor/bootstrap-grid.min.css">
-    <link rel="stylesheet" href="style.css?v=pinned-notes-1">
+    <link rel="stylesheet" href="style.css?v=freeze-2">
     <link rel="stylesheet" href="adaptive.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 </head>
@@ -56,7 +56,14 @@
 
                     <div class="balance-container">
                         <p class="balance-label">Saldo Tercatat</p>
-                        <h1 id="totalSaldo" class="balance-amount">Rp 0</h1><p class="balance-period">Akumulasi seluruh transaksi</p>
+                        <h1 id="totalSaldo" class="balance-amount">Rp 0</h1><p class="balance-period">Termasuk saldo beku</p>
+                    </div>
+                    <div class="balance-breakdown" aria-label="Rincian saldo">
+                        <details class="frozen-balance-details">
+                            <summary><span><i class="fa-solid fa-snowflake" aria-hidden="true"></i> Saldo Beku</span><strong id="frozenBalance">—</strong></summary>
+                            <ul id="frozenBalanceItems" aria-label="Daftar saldo beku"></ul>
+                        </details>
+                        <div><span><i class="fa-solid fa-wallet" aria-hidden="true"></i> Saldo Tersedia</span><strong id="availableBalance">—</strong></div>
                     </div>
 
                     <div class="header-stats">
@@ -307,8 +314,8 @@
                     <div style="width: 56px; height: 56px; background: rgba(239, 68, 68, 0.1); color: var(--clr-expense); border-radius: 50%; display: flex; align-items: center; justify-content: center; margin: 0 auto 16px; font-size: 24px;">
                         <i class="fa-solid fa-triangle-exclamation"></i>
                     </div>
-                    <h3 style="font-size: 16px; font-weight: 700; color: #1e293b; margin-bottom: 8px;">Hapus Transaksi?</h3>
-                    <p style="font-size: 13px; color: var(--clr-text-muted); margin-bottom: 24px; line-height: 1.5; padding: 0 8px;">Apakah Anda yakin ingin menghapus transaksi <strong id="deleteConfirmDesc" style="color: #1e293b;"></strong>? Tindakan ini tidak dapat dibatalkan.</p>
+                    <h3 id="resolutionTitle" style="font-size: 16px; font-weight: 700; color: #1e293b; margin-bottom: 8px;">Hapus Transaksi?</h3>
+                    <p style="font-size: 13px; color: var(--clr-text-muted); margin-bottom: 24px; line-height: 1.5; padding: 0 8px;"><strong id="deleteConfirmDesc" style="color: #1e293b;"></strong></p>
                     <div style="display: flex; gap: 12px;">
                         <button type="button" onclick="closeDeleteConfirmModal()" class="btn-primary" style="background: #f1f5f9; color: #64748b; flex: 1; border-radius: 12px; font-weight: 600; padding: 12px 0; border: none; font-size: 14px; cursor: pointer;">Batal</button>
                         <button type="button" id="btnConfirmDeleteAction" class="btn-primary" style="background: var(--clr-expense); color: white; flex: 1; border-radius: 12px; font-weight: 600; padding: 12px 0; border: none; font-size: 14px; cursor: pointer;">Hapus</button>
@@ -664,14 +671,20 @@
                     </label>
                     <label class="type-radio">
                         <input type="radio" name="tipe_numpad" value="pemasukan" onchange="updateFormTypeNumpad('pemasukan')">
-                        <span class="type-btn pemasukan-btn">Pemasukan</span>
+                        <span class="type-btn pemasukan-btn">Penerimaan</span>
+                    </label>
+                    <label class="type-radio">
+                        <input type="radio" name="tipe_numpad" value="bekukan" onchange="updateFormTypeNumpad('bekukan')">
+                        <span class="type-btn bekukan-btn">Bekukan</span>
                     </label>
                 </div>
                 <!-- Hidden select for app.js compatibility -->
                 <select id="tipe" name="tipe" style="display:none;">
                     <option value="pengeluaran" selected>Pengeluaran</option>
-                    <option value="pemasukan">Pemasukan</option>
+                    <option value="pemasukan">Penerimaan</option>
+                    <option value="bekukan">Bekukan</option>
                 </select>
+                <p id="freezeHint" hidden>Saldo ini disisihkan, bukan dicatat sebagai pengeluaran.</p>
 
                 <p class="nominal-label">Nominal</p>
                 <div class="desktop-amount d-none d-lg-block"><label for="keyboardAmount">Nominal (Rp)</label><input id="keyboardAmount" type="text" inputmode="numeric" autocomplete="off" placeholder="0"></div>
@@ -731,7 +744,8 @@
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js"></script>
-    <script src="app.js?v=pinned-notes-1"></script>
+    <script src="balance.js?v=freeze-1"></script>
+    <script src="app.js?v=freeze-2"></script>
     <script src="adaptive.js" defer></script>
     <script>
         function openNotesView() {
@@ -840,13 +854,10 @@
         function updateFormTypeNumpad(type) {
             updateFormType(type);
             const amountDisplay = document.getElementById('amountDisplay');
-            if(type === 'pengeluaran') {
-                amountDisplay.classList.remove('text-green');
-                amountDisplay.classList.add('text-red');
-            } else {
-                amountDisplay.classList.remove('text-red');
-                amountDisplay.classList.add('text-green');
-            }
+            amountDisplay.classList.toggle('text-red', type === 'pengeluaran');
+            amountDisplay.classList.toggle('text-green', type === 'pemasukan');
+            amountDisplay.classList.toggle('text-frozen', type === 'bekukan');
+            document.getElementById('freezeHint').hidden = type !== 'bekukan';
         }
 
         let numpadValue = "0";

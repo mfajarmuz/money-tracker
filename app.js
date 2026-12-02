@@ -224,8 +224,13 @@ if (googleBtn) {
                 showApp(session.user);
             } else {
                 setNotesAccount(session.user.id);
+                if (window.transactionAccount !== session.user.id) {
+                    window.clearTransactionAccount?.();
+                    setTimeout(() => window.fetchAndRenderGlobal?.(), 0);
+                }
             }
         } else if (event === 'SIGNED_OUT') {
+            window.clearTransactionAccount?.();
             showAuthScreen();
         }
     });
@@ -248,7 +253,7 @@ let appInitialized = false;
 
 async function initApp() {
     if (appInitialized) {
-        await fetchAndRender();
+        await window.fetchAndRenderGlobal();
         return;
     }
     appInitialized = true;
@@ -287,6 +292,15 @@ async function initApp() {
     let chartInstance = null;
     let currentFilter = 'all';
     window.transactions = [];
+    let fetchRevision = 0;
+    window.clearTransactionAccount = () => {
+        fetchRevision++;
+        window.transactionAccount = null;
+        transactions = [];
+        window.transactions = [];
+        updateUI();
+        for (const id of ['totalSaldo', 'frozenBalance', 'availableBalance']) document.getElementById(id).textContent = '—';
+    };
 
     const formatter = new Intl.NumberFormat('id-ID', {
         style: 'currency',
@@ -322,16 +336,8 @@ async function initApp() {
 
         if (tableBody) tableBody.innerHTML = '';
 
-        let totalPemasukan = 0;
-        let totalPengeluaran = 0;
-
-        // Calculate overall totals from all transactions
-        transactions.forEach(t => {
-            const nominalAngka = Number(t.nominal) || 0;
-            const tTipe = String(t.tipe).toLowerCase();
-            if (tTipe === 'pemasukan') totalPemasukan += nominalAngka;
-            else totalPengeluaran += nominalAngka;
-        });
+        const balances = calculateBalances(transactions);
+        const { income: totalPemasukan, expense: totalPengeluaran } = balances;
 
         // Render only the first 6 recent transactions to the dashboard list
         transactions.slice(0, 6).forEach(t => {
@@ -345,10 +351,9 @@ async function initApp() {
 
                 const iconWrapper = document.createElement('div');
                 iconWrapper.className = 'tx-icon';
-                iconWrapper.innerHTML = tTipe === 'pemasukan'
-                    ? '<i class="fa-solid fa-arrow-down" style="color:#10B981"></i>'
-                    : '<i class="fa-solid fa-arrow-up" style="color:#EF4444"></i>';
-                iconWrapper.style.cssText = 'width:40px;height:40px;border-radius:50%;background:' + (tTipe === 'pemasukan' ? 'rgba(16,185,129,0.1)' : 'rgba(239,68,68,0.1)') + ';display:flex;align-items:center;justify-content:center;margin-right:12px;';
+                const tx = transactionPresentation(tTipe);
+                iconWrapper.innerHTML = `<i class="fa-solid ${tx.icon}" style="color:${tx.color}" aria-hidden="true"></i>`;
+                iconWrapper.style.cssText = `width:40px;height:40px;border-radius:50%;background:${tx.background};display:flex;align-items:center;justify-content:center;margin-right:12px;`;
 
                 const txDate = new Date(t.created_at);
                 const formattedDate = txDate.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' });
@@ -363,14 +368,14 @@ async function initApp() {
                 tdDesc.style.cssText = 'font-weight:600;font-size:14px;color:#1A1A1A;';
                 const tdCat = document.createElement('div');
                 tdCat.className = 'tx-meta';
-                tdCat.textContent = (t.kategori || 'Lainnya') + ' \u2022 ' + formattedDate + ' ' + formattedTime;
+                tdCat.textContent = (tTipe === 'bekukan' ? tx.label : t.kategori || 'Lainnya') + ' \u2022 ' + formattedDate + ' ' + formattedTime;
                 tdCat.style.cssText = 'font-size:11px;color:#6B7280;margin-top:2px;';
                 textWrapper.append(tdDesc, tdCat);
 
                 const tdNom = document.createElement('div');
                 tdNom.className = 'tx-amount';
-                tdNom.textContent = (tTipe === 'pemasukan' ? '+ ' : '− ') + formatter.format(t.nominal);
-                tdNom.style.cssText = 'font-weight:700;font-size:15px;color:' + (tTipe === 'pemasukan' ? '#10B981' : '#EF4444') + ';margin-right:12px;';
+                tdNom.textContent = tx.sign + formatter.format(t.nominal);
+                tdNom.style.cssText = `font-weight:700;font-size:15px;color:${tx.color};margin-right:12px;`;
 
                 // Make row clickable to open details page
                 tr.style.cursor = 'pointer';
@@ -384,8 +389,25 @@ async function initApp() {
             }
         });
 
-        const totalSaldo = totalPemasukan - totalPengeluaran;
-        if (totalSaldoEl) totalSaldoEl.textContent = formatter.format(totalSaldo);
+        if (totalSaldoEl) totalSaldoEl.textContent = formatter.format(balances.total);
+        document.getElementById('frozenBalance').textContent = formatter.format(balances.frozen);
+        document.getElementById('availableBalance').textContent = formatter.format(balances.available);
+        const frozenList = document.getElementById('frozenBalanceItems');
+        frozenList.replaceChildren();
+        for (const item of transactions.filter(t => t.tipe === 'bekukan')) {
+            const li = document.createElement('li');
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = `${item.deskripsi || 'Saldo beku'} — ${formatter.format(item.nominal)}`;
+            button.addEventListener('click', () => window.openTransactionDetailPage(item));
+            li.append(button);
+            frozenList.append(li);
+        }
+        if (!frozenList.children.length) {
+            const empty = document.createElement('li');
+            empty.textContent = 'Tidak ada saldo beku.';
+            frozenList.append(empty);
+        }
 
         let reportPemasukan = 0, reportPengeluaran = 0;
         let expenseByCategory = {}, expenseTransactions = [];
@@ -395,7 +417,7 @@ async function initApp() {
             const tTipe = String(t.tipe).toLowerCase();
             const cat = t.kategori || 'Lainnya';
             if (tTipe === 'pemasukan') reportPemasukan += nominalAngka;
-            else {
+            else if (tTipe === 'pengeluaran') {
                 reportPengeluaran += nominalAngka;
                 expenseByCategory[cat] = (expenseByCategory[cat] || 0) + nominalAngka;
                 expenseTransactions.push(t);
@@ -543,22 +565,41 @@ async function initApp() {
         else filterKategori.value = 'all';
     }
 
+    async function fetchAccountTransactions(userId) {
+        const rows = [];
+        // Request one extra page for an exact multiple of the API page size.
+        for (let offset = 0; ; offset += 500) {
+            const { data, error } = await sb.from('transactions').select('*').eq('user_id', userId)
+                .order('created_at', { ascending: false }).order('id', { ascending: false }).range(offset, offset + 499);
+            if (error) return { data: null, error };
+            rows.push(...data);
+            if (data.length < 500) return { data: rows, error: null };
+        }
+    }
+
     async function fetchAndRender() {
+        const revision = ++fetchRevision;
         const tbody = document.getElementById('historyTableBody');
         if (tbody) tbody.innerHTML = '<div class="loading-state"><i class="fa-solid fa-circle-notch fa-spin"></i> Memuat data...</div>';
 
         try {
+            const { data: { user } } = await sb.auth.getUser();
+            if (!user) return;
             const [{ data: txData, error: txError }, { data: catData, error: catError }] = await Promise.all([
-                sb.from('transactions').select('*').order('created_at', { ascending: false }),
+                fetchAccountTransactions(user.id),
                 sb.from('categories').select('*').order('created_at', { ascending: true })
             ]);
 
+            if (revision !== fetchRevision) return;
             if (txError) {
                 console.error('Tx error:', txError);
+                window.clearTransactionAccount();
                 if (tbody) tbody.innerHTML = '<div style="text-align:center;padding:20px;color:#ef4444;font-size:13px;">Gagal memuat transaksi. Tarik untuk coba lagi.</div>';
+                return;
             } else { 
                 transactions = txData || []; 
-                window.transactions = transactions; 
+                window.transactions = transactions;
+                window.transactionAccount = user.id;
             }
             
             if (catError) {
@@ -569,6 +610,8 @@ async function initApp() {
 
             updateUI();
         } catch (err) {
+            if (revision !== fetchRevision) return;
+            window.clearTransactionAccount();
             console.error('Unexpected fetch error:', err);
             if (tbody) tbody.innerHTML = '<div style="text-align:center;padding:20px;color:#ef4444;font-size:13px;">Koneksi terputus. Silakan refresh halaman.</div>';
         }
@@ -596,32 +639,37 @@ async function initApp() {
     const saveBtn = document.getElementById('saveTransactionBtn');
     const deleteBtn = document.getElementById('deleteTransactionBtn');
     
-    // State for deletion
-    let transactionIdToDelete = null;
+    // Resolve an existing ledger entry through the confirmation dialog.
+    let pendingResolution = null;
 
     // Handle Confirm Delete button click (bind once, permanent listener)
     const btnConfirmDeleteAction = document.getElementById('btnConfirmDeleteAction');
     if (btnConfirmDeleteAction) {
         btnConfirmDeleteAction.addEventListener('click', async () => {
-            if (!transactionIdToDelete) return;
+            if (!pendingResolution || pendingResolution.owner !== window.transactionAccount || btnConfirmDeleteAction.disabled) return;
+            const { id, type, owner, convert } = pendingResolution;
             
-            btnConfirmDeleteAction.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Hapus...';
+            const buttonLabel = btnConfirmDeleteAction.textContent;
+            btnConfirmDeleteAction.textContent = 'Memproses...';
             btnConfirmDeleteAction.disabled = true;
 
-            const { error } = await sb.from('transactions').delete().eq('id', transactionIdToDelete);
-            
-            btnConfirmDeleteAction.innerHTML = 'Hapus';
-            btnConfirmDeleteAction.disabled = false;
-
-            if (error) {
-                alert('Gagal menghapus: ' + error.message);
-                return;
+            try {
+                const mutation = convert
+                    ? sb.from('transactions').update({ tipe: 'pengeluaran', kategori: 'Lainnya', created_at: new Date().toISOString() })
+                    : sb.from('transactions').delete();
+                const { data, error } = await mutation.eq('id', id).eq('user_id', owner).eq('tipe', type).select('id');
+                if (error) throw error;
+                await fetchAndRender();
+                closeDeleteConfirmModal();
+                closeDetailPage();
+                pendingResolution = null;
+                if (!data?.length) alert('Transaksi sudah berubah atau tidak ditemukan. Saldo sudah dimuat ulang.');
+            } catch (error) {
+                alert('Gagal memproses transaksi: ' + error.message);
+            } finally {
+                btnConfirmDeleteAction.textContent = buttonLabel;
+                btnConfirmDeleteAction.disabled = false;
             }
-
-            await fetchAndRender();
-            closeDeleteConfirmModal();
-            closeDetailPage();
-            transactionIdToDelete = null;
         });
     }
 
@@ -649,17 +697,12 @@ async function initApp() {
         const badgeEl = document.getElementById('detailTypeBadge');
         const headerSec = document.getElementById('detailHeaderSection');
         
-        const isIncome = String(t.tipe).toLowerCase() === 'pemasukan';
-        amountEl.textContent = (isIncome ? '+' : '-') + formatter.format(t.nominal);
-        badgeEl.textContent = isIncome ? 'Pemasukan' : 'Pengeluaran';
-
-        if (isIncome) {
-            headerSec.style.background = 'linear-gradient(135deg, #10B981 0%, #059669 100%)';
-            badgeEl.style.background = 'rgba(255, 255, 255, 0.2)';
-        } else {
-            headerSec.style.background = 'linear-gradient(135deg, #EF4444 0%, #DC2626 100%)';
-            badgeEl.style.background = 'rgba(255, 255, 255, 0.2)';
-        }
+        const isFreeze = t.tipe === 'bekukan';
+        const tx = transactionPresentation(t.tipe);
+        amountEl.textContent = tx.sign + formatter.format(t.nominal);
+        badgeEl.textContent = tx.label;
+        headerSec.style.background = tx.color;
+        badgeEl.style.background = 'rgba(255, 255, 255, 0.2)';
 
         document.getElementById('detailCategory').textContent = t.kategori || 'Lainnya';
         document.getElementById('detailDate').textContent = formattedDate;
@@ -679,24 +722,37 @@ async function initApp() {
         const newEditBtn = editBtn.cloneNode(true);
         editBtn.replaceWith(newEditBtn);
 
+        newEditBtn.textContent = isFreeze ? 'Jadikan Pengeluaran' : 'Edit';
         newEditBtn.addEventListener('click', () => {
-            // Open full-screen Edit Page view instead of numpad modal
-            openEditTransactionPage(t);
+            if (isFreeze) confirmResolution(t, true);
+            else openEditTransactionPage(t);
         });
 
         // Simpler delete click listener: just set global state and show modal
         const newDelBtn = delBtn.cloneNode(true);
+        newDelBtn.textContent = isFreeze ? 'Kembalikan Saldo' : 'Hapus';
         delBtn.replaceWith(newDelBtn);
-        
-        newDelBtn.addEventListener('click', () => {
-            transactionIdToDelete = t.id;
-            document.getElementById('deleteConfirmDesc').textContent = `"${t.deskripsi || 'Transaksi'}"`;
-            document.getElementById('deleteConfirmModal').classList.add('active');
-        });
+        newDelBtn.addEventListener('click', () => confirmResolution(t, false));
     };
+
+    function confirmResolution(t, convert) {
+        const owner = window.transactionAccount;
+        if (!owner || !transactions.some(row => row.id === t.id && row.tipe === t.tipe)) return;
+        pendingResolution = { id: t.id, type: t.tipe, owner, convert };
+        const isFreeze = t.tipe === 'bekukan';
+        const label = convert ? 'Jadikan Pengeluaran' : isFreeze ? 'Kembalikan Saldo' : 'Hapus';
+        document.getElementById('deleteConfirmDesc').textContent = convert
+            ? `Catat ${formatter.format(t.nominal)} sebagai pengeluaran hari ini? Saldo tersedia tidak dipotong lagi.`
+            : isFreeze ? `Kembalikan ${formatter.format(t.nominal)} ke Saldo Tersedia?`
+            : `Hapus transaksi "${t.deskripsi || 'Transaksi'}"? Tindakan ini tidak dapat dibatalkan.`;
+        document.getElementById('resolutionTitle').textContent = `${label}?`;
+        btnConfirmDeleteAction.textContent = label;
+        document.getElementById('deleteConfirmModal').classList.add('active');
+    }
 
     // Global function to open NEW Edit Page view (matching screenshot)
     window.openEditTransactionPage = function(t) {
+        if (t.tipe === 'bekukan') return;
         document.querySelectorAll('.view').forEach(view => view.classList.remove('active'));
         document.getElementById('edit_transaction_view').classList.add('active');
 
@@ -743,6 +799,7 @@ async function initApp() {
     // Submit Action for the Edit Page View
     window.submitEditForm = async function() {
         const id = document.getElementById('editPageTxId').value;
+        if (!window.transactionAccount || !transactions.some(t => t.id === id && t.tipe !== 'bekukan')) return;
         const amountRaw = document.getElementById('editPageAmount').value;
         const nominal = Number(amountRaw.replace(/\D/g, ''));
         const tipe = document.getElementById('editPageTxType').value;
@@ -752,8 +809,13 @@ async function initApp() {
         const dateVal = document.getElementById('editPageDate').value;
         const timeVal = document.getElementById('editPageTime').value;
 
-        if (isNaN(nominal) || nominal <= 0) {
+        if (!Number.isSafeInteger(nominal) || nominal <= 0) {
             alert('Nominal tidak valid!');
+            return;
+        }
+
+        if (usesFrozenFunds([...transactions.filter(t => t.id !== id), { tipe, nominal }])) {
+            alert('Saldo tersedia tidak cukup. Lepas saldo beku terlebih dahulu bila perlu.');
             return;
         }
 
@@ -766,7 +828,7 @@ async function initApp() {
 
         const { error } = await sb.from('transactions').update({
             deskripsi, nominal, tipe, kategori, created_at
-        }).eq('id', id);
+        }).eq('id', id).eq('user_id', window.transactionAccount);
 
         submitBtn.textContent = 'Simpan Perubahan';
         submitBtn.disabled = false;
@@ -789,6 +851,7 @@ async function initApp() {
 
     // Global function to open modal in EDIT mode
     window.openEditTransactionModal = function(t) {
+        if (t.tipe === 'bekukan') return;
         const modal = document.getElementById('transactionModal');
         modal.classList.add('active');
         
@@ -837,13 +900,13 @@ async function initApp() {
         deleteBtn.addEventListener('click', async () => {
             const id = document.getElementById('editingId').value;
             const desc = document.getElementById('deskripsi').value || 'Transaksi';
-            if (!id) return;
+            if (!id || !window.transactionAccount) return;
             if (!confirm(`Hapus transaksi "${desc}"?`)) return;
 
             deleteBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>';
             deleteBtn.disabled = true;
 
-            const { error } = await sb.from('transactions').delete().eq('id', id);
+            const { error } = await sb.from('transactions').delete().eq('id', id).eq('user_id', window.transactionAccount);
             
             deleteBtn.innerHTML = 'Hapus';
             deleteBtn.disabled = false;
@@ -876,7 +939,13 @@ async function initApp() {
             const tipe = tipeInput ? tipeInput.value : 'pengeluaran';
             const editingId = editingIdInput ? editingIdInput.value : '';
             
-            if (isNaN(nom) || nom <= 0) { alert('Nominal tidak valid!'); return; }
+            if (!Number.isSafeInteger(nom) || nom <= 0) { alert('Nominal tidak valid!'); return; }
+            if (!window.transactionAccount) { alert('Saldo belum dimuat. Coba lagi setelah data tampil.'); return; }
+            if (tipe === 'bekukan' && editingId) { alert('Tambahkan pembekuan sebagai transaksi baru.'); return; }
+            if (usesFrozenFunds([...transactions.filter(t => t.id !== editingId), { tipe, nominal: nom }])) {
+                alert('Saldo tersedia tidak cukup. Lepas saldo beku terlebih dahulu bila perlu.');
+                return;
+            }
 
             saveBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Menyimpan...';
             saveBtn.disabled = true;
@@ -886,13 +955,15 @@ async function initApp() {
                 // UPDATE Mode
                 result = await sb.from('transactions').update({
                     deskripsi: desc, nominal: nom, tipe: tipe, kategori: kat
-                }).eq('id', editingId);
+                }).eq('id', editingId).eq('user_id', window.transactionAccount);
             } else {
                 // INSERT Mode
                 const { data: { user } } = await sb.auth.getUser();
-                result = await sb.from('transactions').insert([{
-                    deskripsi: desc, nominal: nom, tipe: tipe, kategori: kat, user_id: user.id
-                }]);
+                result = user && user.id === window.transactionAccount
+                    ? await sb.from('transactions').insert([{
+                        deskripsi: desc, nominal: nom, tipe, kategori: tipe === 'bekukan' ? null : kat, user_id: user.id
+                    }])
+                    : { error: { message: 'Akun berubah atau sesi berakhir. Muat ulang halaman.' } };
             }
 
             saveBtn.innerHTML = editingId ? 'Simpan Perubahan' : 'Simpan Transaksi';
@@ -974,22 +1045,21 @@ window.filterHistoryList = () => {
         tr.style.cssText = 'display:flex;align-items:center;padding:16px;background:#FFF;border-radius:16px;box-shadow:0 2px 5px rgba(0,0,0,0.05);margin-bottom:12px;';
 
         const icon = document.createElement('div'); icon.className = 'tx-icon';
-        icon.innerHTML = tipeIcon === 'pemasukan'
-            ? '<i class="fa-solid fa-arrow-down" style="color:#10B981"></i>'
-            : '<i class="fa-solid fa-arrow-up" style="color:#EF4444"></i>';
-        icon.style.cssText = 'width:40px;height:40px;border-radius:50%;background:' + (tipeIcon === 'pemasukan' ? 'rgba(16,185,129,0.1)' : 'rgba(239,68,68,0.1)') + ';display:flex;align-items:center;justify-content:center;margin-right:12px;';
+        const tx = transactionPresentation(tipeIcon);
+        icon.innerHTML = `<i class="fa-solid ${tx.icon}" style="color:${tx.color}" aria-hidden="true"></i>`;
+        icon.style.cssText = `width:40px;height:40px;border-radius:50%;background:${tx.background};display:flex;align-items:center;justify-content:center;margin-right:12px;`;
 
         const details = document.createElement('div'); details.className = 'tx-copy'; details.style.flex = '1';
         const d = document.createElement('div'); d.className = 'tx-description'; d.textContent = t.deskripsi; d.style.cssText = 'font-weight:600;font-size:14px;color:#1A1A1A;';
         const txDate = new Date(t.created_at);
         const c = document.createElement('div'); c.className = 'tx-meta';
-        c.textContent = (t.kategori || 'Lainnya') + ' \u2022 ' + txDate.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }) + ' ' + txDate.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+        c.textContent = (tipeIcon === 'bekukan' ? tx.label : t.kategori || 'Lainnya') + ' \u2022 ' + txDate.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }) + ' ' + txDate.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
         c.style.cssText = 'font-size:11px;color:#6B7280;margin-top:2px;';
         details.append(d, c);
 
         const nom = document.createElement('div'); nom.className = 'tx-amount';
-        nom.textContent = (tipeIcon === 'pemasukan' ? '+ ' : '− ') + fmt.format(t.nominal);
-        nom.style.cssText = 'font-weight:700;font-size:15px;color:' + (tipeIcon === 'pemasukan' ? '#10B981' : '#EF4444') + ';margin-right:12px;';
+        nom.textContent = tx.sign + fmt.format(t.nominal);
+        nom.style.cssText = `font-weight:700;font-size:15px;color:${tx.color};margin-right:12px;`;
 
         // Make row clickable to open details page
         tr.style.cursor = 'pointer';
@@ -1021,7 +1091,7 @@ window.exportToPDF = async () => {
         return;
     }
 
-    const allData = window.transactions || [];
+    const allData = (window.transactions || []).filter(t => t.tipe !== 'bekukan');
     
     // 1. Calculate Saldo Awal (cumulative balance of all transactions BEFORE startDate)
     let saldoAwal = 0;
@@ -1250,7 +1320,9 @@ window.exportToCSV = () => {
 window.dangerResetDatabase = async () => {
     if (!confirm('Hapus SELURUH transaksi? Ini permanen!')) return;
     if (prompt("Ketik 'HAPUS' untuk konfirmasi:") !== 'HAPUS') { alert('Dibatalkan.'); return; }
-    const { error } = await sb.from('transactions').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+    const { data: { user } } = await sb.auth.getUser();
+    if (!user) return;
+    const { error } = await sb.from('transactions').delete().eq('user_id', user.id);
     if (error) alert('Gagal: ' + error.message);
     else { alert('Database dibersihkan!'); await window.fetchAndRenderGlobal(); }
 };

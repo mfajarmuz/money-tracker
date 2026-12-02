@@ -1,0 +1,94 @@
+// Lightweight DOM integration; uses the real HTML and scripts, not live Supabase.
+const { parseHTML } = require('linkedom');
+const { readFileSync } = require('node:fs');
+const path = require('node:path');
+const { createContext, runInContext } = require('node:vm');
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const read = name => readFileSync(path.resolve(__dirname, '..', name), 'utf8');
+
+test('dashboard, save form, report and release share the same ledger', async () => {
+    const { window, document } = parseHTML(read('index.html'));
+    const { get: getValue } = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value');
+    Object.defineProperty(window.HTMLSelectElement.prototype, 'value', { get: getValue, set(value) {
+        for (const option of this.options) option.toggleAttribute('selected', option.value === value);
+    }});
+    const user = { id: 'test' };
+    const rows = [{ id: '1', tipe: 'pemasukan', nominal: 1000000, user_id: user.id }, { id: 'other', tipe: 'pemasukan', nominal: 5000000, user_id: 'other' }];
+    const alerts = [];
+    const sb = { auth: { getUser: async () => ({ data: { user } }) }, from(table) {
+        let id, owner, type, action = 'read', records;
+        return { select() { return this; }, eq(key, val) { if (key === 'user_id') owner = val; else if (key === 'tipe') type = val; else id = val; return this; }, order() { return this; }, range() { return this; },
+            insert(val) { action = 'insert'; records = val; return this; }, delete() { action = 'delete'; return this; }, update(val) { action = 'update'; records = val; return this; },
+            then(resolve) {
+                if (action === 'insert') rows.unshift(...records.map(row => ({ ...row, id: String(rows.length + 1) })));
+                const index = rows.findIndex(row => row.id === id && row.user_id === owner && row.tipe === type);
+                if (index !== -1 && action === 'delete') rows.splice(index, 1);
+                if (index !== -1 && action === 'update') Object.assign(rows[index], records);
+                const data = action === 'delete' || action === 'update' ? (index < 0 ? [] : [{ id }])
+                    : table === 'transactions' ? rows.filter(row => row.user_id === owner) : [];
+                resolve({ data, error: null });
+            }
+        };
+    }};
+    const Chart = class { destroy() {} };
+    const context = createContext({ window, document, Chart, alert: text => alerts.push(text), console, setTimeout, clearTimeout });
+    window.window = window;
+    const run = script => runInContext(script, context);
+    run(read('balance.js'));
+    context.fixtureDb = sb;
+    run('const sb = fixtureDb;');
+    const app = read('app.js');
+    run(app.slice(app.indexOf('let appInitialized = false;'), app.indexOf('// === GLOBAL ADVANCED HISTORY FILTER LOGIC ===')));
+    run(read('index.html').match(/function updateFormType\(type\) \{[\s\S]*?(?=        let numpadValue)/)[0]);
+    context.closeTransactionModal = () => {};
+    context.closeDeleteConfirmModal = () => {};
+    context.closeDetailPage = () => {};
+    const get = id => document.getElementById(id);
+    const digits = id => Number(get(id).textContent.replace(/\D/g, ''));
+    await run('initApp()');
+    assert.deepEqual([...document.querySelectorAll('[name=tipe_numpad] + span')].map(el => el.textContent), ['Pengeluaran', 'Penerimaan', 'Bekukan']);
+    assert.equal(digits('availableBalance'), 1000000);
+    run("updateFormTypeNumpad('bekukan')");
+    assert.equal(get('freezeHint').hidden, false);
+    get('nominal').value = '300000';
+    get('saveTransactionBtn').click();
+    await new Promise(setImmediate);
+    assert.equal(rows[0].tipe, 'bekukan');
+    assert.equal(digits('totalSaldo'), 1000000);
+    assert.equal(digits('frozenBalance'), 300000);
+    assert.equal(digits('availableBalance'), 700000);
+    assert.equal(digits('summaryPengeluaran'), 0);
+    await run('initApp()');
+    assert.equal(digits('frozenBalance'), 300000);
+    run("updateFormTypeNumpad('pengeluaran')");
+    get('nominal').value = '700001';
+    get('saveTransactionBtn').click();
+    await new Promise(setImmediate);
+    assert.match(alerts.pop(), /Saldo tersedia tidak cukup/);
+    assert.equal(rows.length, 3);
+    get('frozenBalanceItems').querySelector('button').click();
+    assert.equal(get('detailTypeBadge').textContent, 'Bekukan');
+    get('detailDeleteBtn').click();
+    assert.equal(get('btnConfirmDeleteAction').textContent, 'Kembalikan Saldo');
+    get('btnConfirmDeleteAction').click();
+    await new Promise(setImmediate);
+    assert.equal(digits('frozenBalance'), 0);
+    assert.equal(digits('availableBalance'), 1000000);
+    run("updateFormTypeNumpad('bekukan')");
+    get('nominal').value = '200000';
+    get('saveTransactionBtn').click();
+    await new Promise(setImmediate);
+    const frozenId = rows[0].id;
+    get('frozenBalanceItems').querySelector('button').click();
+    get('detailEditBtn').click();
+    assert.equal(get('btnConfirmDeleteAction').textContent, 'Jadikan Pengeluaran');
+    get('btnConfirmDeleteAction').click();
+    await new Promise(setImmediate);
+    assert.equal(rows.find(row => row.id === frozenId).tipe, 'pengeluaran');
+    assert.equal(rows.length, 3);
+    assert.equal(digits('frozenBalance'), 0);
+    assert.equal(digits('availableBalance'), 800000);
+    assert.equal(digits('totalSaldo'), 800000);
+    assert.equal(digits('summaryPengeluaran'), 200000);
+});
