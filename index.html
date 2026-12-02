@@ -316,6 +316,11 @@
                     </div>
                     <h3 id="resolutionTitle" style="font-size: 16px; font-weight: 700; color: #1e293b; margin-bottom: 8px;">Hapus Transaksi?</h3>
                     <p style="font-size: 13px; color: var(--clr-text-muted); margin-bottom: 24px; line-height: 1.5; padding: 0 8px;"><strong id="deleteConfirmDesc" style="color: #1e293b;"></strong></p>
+                    <div id="frozenExpenseFields" hidden style="text-align:left;margin-bottom:16px;">
+                        <label for="frozenExpenseAmount">Nominal pengeluaran (Rp)</label>
+                        <input id="frozenExpenseAmount" type="text" inputmode="numeric" autocomplete="off" aria-describedby="frozenExpenseRemaining" style="display:block;width:100%;padding:8px;margin:6px 0;border:1px solid #94a3b8;border-radius:8px;">
+                        <small id="frozenExpenseRemaining" role="status"></small>
+                    </div>
                     <div style="display: flex; gap: 12px;">
                         <button type="button" onclick="closeDeleteConfirmModal()" class="btn-primary" style="background: #f1f5f9; color: #64748b; flex: 1; border-radius: 12px; font-weight: 600; padding: 12px 0; border: none; font-size: 14px; cursor: pointer;">Batal</button>
                         <button type="button" id="btnConfirmDeleteAction" class="btn-primary" style="background: var(--clr-expense); color: white; flex: 1; border-radius: 12px; font-weight: 600; padding: 12px 0; border: none; font-size: 14px; cursor: pointer;">Hapus</button>
@@ -745,7 +750,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js"></script>
     <script src="balance.js?v=freeze-1"></script>
-    <script src="app.js?v=freeze-2"></script>
+    <script src="app.js?v=freeze-3"></script>
     <script src="adaptive.js" defer></script>
     <script>
         function openNotesView() {

@@ -641,29 +641,46 @@ async function initApp() {
     
     // Resolve an existing ledger entry through the confirmation dialog.
     let pendingResolution = null;
+    const expenseFields = document.getElementById('frozenExpenseFields');
+    const expenseAmount = document.getElementById('frozenExpenseAmount');
+    const expenseRemaining = document.getElementById('frozenExpenseRemaining');
+    expenseAmount.addEventListener('input', showExpenseRemaining);
+
+    function showExpenseRemaining() {
+        const input = expenseAmount.value.trim();
+        const amount = /^\d+$/.test(input) ? Number(input) : NaN;
+        const max = pendingResolution?.nominal;
+        const valid = Number.isSafeInteger(amount) && amount > 0 && amount <= max;
+        expenseAmount.setAttribute('aria-invalid', String(!valid));
+        expenseRemaining.textContent = valid
+            ? `Sisa saldo beku: ${formatter.format(max - amount)}`
+            : `Masukkan nominal utuh dari Rp 1 sampai ${formatter.format(max)}.`;
+        return valid ? amount : null;
+    }
 
     // Handle Confirm Delete button click (bind once, permanent listener)
     const btnConfirmDeleteAction = document.getElementById('btnConfirmDeleteAction');
     if (btnConfirmDeleteAction) {
         btnConfirmDeleteAction.addEventListener('click', async () => {
             if (!pendingResolution || pendingResolution.owner !== window.transactionAccount || btnConfirmDeleteAction.disabled) return;
-            const { id, type, owner, convert } = pendingResolution;
+            const { id, type, owner, convert, nominal } = pendingResolution;
+            const amount = convert ? showExpenseRemaining() : null;
+            if (convert && amount === null) { expenseAmount.focus(); return; }
             
             const buttonLabel = btnConfirmDeleteAction.textContent;
             btnConfirmDeleteAction.textContent = 'Memproses...';
             btnConfirmDeleteAction.disabled = true;
 
             try {
-                const mutation = convert
-                    ? sb.from('transactions').update({ tipe: 'pengeluaran', kategori: 'Lainnya', created_at: new Date().toISOString() })
-                    : sb.from('transactions').delete();
-                const { data, error } = await mutation.eq('id', id).eq('user_id', owner).eq('tipe', type).select('id');
+                const { data, error } = convert
+                    ? await sb.rpc('spend_frozen_balance', { p_id: id, p_amount: amount, p_expected_frozen: nominal })
+                    : await sb.from('transactions').delete().eq('id', id).eq('user_id', owner).eq('tipe', type).select('id');
                 if (error) throw error;
                 await fetchAndRender();
                 closeDeleteConfirmModal();
                 closeDetailPage();
                 pendingResolution = null;
-                if (!data?.length) alert('Transaksi sudah berubah atau tidak ditemukan. Saldo sudah dimuat ulang.');
+                if (convert ? !data : !data?.length) alert('Transaksi sudah berubah atau tidak ditemukan. Saldo sudah dimuat ulang.');
             } catch (error) {
                 alert('Gagal memproses transaksi: ' + error.message);
             } finally {
@@ -738,11 +755,13 @@ async function initApp() {
     function confirmResolution(t, convert) {
         const owner = window.transactionAccount;
         if (!owner || !transactions.some(row => row.id === t.id && row.tipe === t.tipe)) return;
-        pendingResolution = { id: t.id, type: t.tipe, owner, convert };
+        pendingResolution = { id: t.id, type: t.tipe, owner, convert, nominal: Number(t.nominal) };
+        expenseFields.hidden = !convert;
+        if (convert) { expenseAmount.value = String(t.nominal); showExpenseRemaining(); }
         const isFreeze = t.tipe === 'bekukan';
         const label = convert ? 'Jadikan Pengeluaran' : isFreeze ? 'Kembalikan Saldo' : 'Hapus';
         document.getElementById('deleteConfirmDesc').textContent = convert
-            ? `Catat ${formatter.format(t.nominal)} sebagai pengeluaran hari ini? Saldo tersedia tidak dipotong lagi.`
+            ? `Saldo beku ${formatter.format(t.nominal)}. Pilih nominal pengeluaran hari ini. Saldo tersedia tidak dipotong lagi.`
             : isFreeze ? `Kembalikan ${formatter.format(t.nominal)} ke Saldo Tersedia?`
             : `Hapus transaksi "${t.deskripsi || 'Transaksi'}"? Tindakan ini tidak dapat dibatalkan.`;
         document.getElementById('resolutionTitle').textContent = `${label}?`;

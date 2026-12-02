@@ -16,7 +16,17 @@ test('dashboard, save form, report and release share the same ledger', async () 
     const user = { id: 'test' };
     const rows = [{ id: '1', tipe: 'pemasukan', nominal: 1000000, user_id: user.id }, { id: 'other', tipe: 'pemasukan', nominal: 5000000, user_id: 'other' }];
     const alerts = [];
-    const sb = { auth: { getUser: async () => ({ data: { user } }) }, from(table) {
+    let rpcCalls = 0;
+    const sb = { async rpc(name, { p_id, p_amount, p_expected_frozen }) {
+        rpcCalls++;
+        assert.equal(name, 'spend_frozen_balance');
+        const row = rows.find(r => r.id === p_id && r.user_id === user.id && r.tipe === 'bekukan');
+        assert.equal(row.nominal, p_expected_frozen);
+        row.nominal -= p_amount;
+        const expense = { ...row, id: 'spent', nominal: p_amount, tipe: 'pengeluaran' };
+        rows.unshift(expense);
+        return { data: expense.id, error: null };
+    }, auth: { getUser: async () => ({ data: { user } }) }, from(table) {
         let id, owner, type, action = 'read', records;
         return { select() { return this; }, eq(key, val) { if (key === 'user_id') owner = val; else if (key === 'tipe') type = val; else id = val; return this; }, order() { return this; }, range() { return this; },
             insert(val) { action = 'insert'; records = val; return this; }, delete() { action = 'delete'; return this; }, update(val) { action = 'update'; records = val; return this; },
@@ -83,12 +93,24 @@ test('dashboard, save form, report and release share the same ledger', async () 
     get('frozenBalanceItems').querySelector('button').click();
     get('detailEditBtn').click();
     assert.equal(get('btnConfirmDeleteAction').textContent, 'Jadikan Pengeluaran');
+    const amount = get('frozenExpenseAmount');
+    assert.equal(amount.value, '200000');
+    for (const invalid of ['0', '-1', '200001', '1.25']) {
+        amount.value = invalid;
+        get('btnConfirmDeleteAction').click();
+        assert.equal(amount.getAttribute('aria-invalid'), 'true');
+    }
+    assert.equal(rpcCalls, 0);
+    amount.value = '75000';
+    amount.dispatchEvent(new window.Event('input'));
+    assert.match(get('frozenExpenseRemaining').textContent, /125\.000/);
     get('btnConfirmDeleteAction').click();
     await new Promise(setImmediate);
-    assert.equal(rows.find(row => row.id === frozenId).tipe, 'pengeluaran');
-    assert.equal(rows.length, 3);
-    assert.equal(digits('frozenBalance'), 0);
+    assert.equal(rpcCalls, 1);
+    assert.equal(rows.find(row => row.id === frozenId).tipe, 'bekukan');
+    assert.equal(rows.length, 4);
+    assert.equal(digits('frozenBalance'), 125000);
     assert.equal(digits('availableBalance'), 800000);
-    assert.equal(digits('totalSaldo'), 800000);
-    assert.equal(digits('summaryPengeluaran'), 200000);
+    assert.equal(digits('totalSaldo'), 925000);
+    assert.equal(digits('summaryPengeluaran'), 75000);
 });
