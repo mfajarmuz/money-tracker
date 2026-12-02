@@ -297,6 +297,7 @@
                     </div>
 
                     <!-- Action Buttons -->
+                    <button type="button" id="detailSpendBtn" class="btn-primary" hidden style="width:100%;margin-bottom:12px;background:#4338ca;color:#fff;">Jadikan Pengeluaran</button>
                     <div style="display: flex; gap: 12px; margin-bottom: 40px;">
                         <button type="button" id="detailDeleteBtn" class="btn-primary" style="background: white; border: 1.5px solid var(--clr-expense); color: var(--clr-expense); flex: 1; border-radius: 12px; display: flex; align-items: center; justify-content: center; gap: 8px; font-weight: 600; padding: 14px 0;">
                             <i class="fa-solid fa-trash-can"></i> Hapus
@@ -386,7 +387,8 @@
 
                 <div class="edit-page-content" style="padding: 16px 20px 40px 20px;">
                     <!-- Segmented Control for Tipe -->
-                    <div style="display: flex; background: white; border-radius: 20px; padding: 4px; margin-bottom: 16px; box-shadow: var(--shadow-sm); border: 1px solid #e2e8f0;">
+                    <p id="editFrozenLabel" hidden>Jenis transaksi: <strong>Bekukan</strong></p>
+                    <div id="editTypeOptions" style="display: flex; background: white; border-radius: 20px; padding: 4px; margin-bottom: 16px; box-shadow: var(--shadow-sm); border: 1px solid #e2e8f0;">
                         <button type="button" id="btnEditTypePengeluaran" onclick="setEditPageType('pengeluaran')" style="flex: 1; padding: 10px; border: none; border-radius: 16px; font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; transition: all 0.2s;">
                             <i class="fa-solid fa-circle-minus"></i> Pengeluaran
                         </button>
@@ -410,7 +412,7 @@
                         </div>
 
                         <!-- Kategori Dropdown (Replaces Grid) -->
-                        <div class="form-group" style="margin-bottom: 14px;">
+                        <div id="editCategoryGroup" class="form-group" style="margin-bottom: 14px;">
                             <label style="font-size: 11px; color: #64748b; font-weight: 600; display: block; margin-bottom: 6px;">Kategori</label>
                             <div class="select-wrapper" style="position: relative;">
                                 <select id="editPageCategorySelect" style="width: 100%; padding: 11px 14px; border: 1.5px solid #e2e8f0; border-radius: 14px; font-size: 13px; color: #1e293b; background: white; outline: none; appearance: none; -webkit-appearance: none;">
@@ -421,7 +423,7 @@
                         </div>
 
                         <!-- Date & Time Row -->
-                        <div style="display: flex; gap: 10px; margin-bottom: 14px;">
+                        <div id="editDateTimeGroup" style="display: flex; gap: 10px; margin-bottom: 14px;">
                             <!-- Tanggal -->
                             <div class="form-group" style="flex: 1; margin-bottom: 0;">
                                 <label style="font-size: 11px; color: #64748b; font-weight: 600; display: block; margin-bottom: 6px;">Tanggal</label>
@@ -750,7 +752,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js"></script>
     <script src="balance.js?v=freeze-1"></script>
-    <script src="app.js?v=freeze-3"></script>
+    <script src="app.js?v=freeze-4"></script>
     <script src="adaptive.js" defer></script>
     <script>
         function openNotesView() {

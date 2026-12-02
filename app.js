@@ -739,11 +739,12 @@ async function initApp() {
         const newEditBtn = editBtn.cloneNode(true);
         editBtn.replaceWith(newEditBtn);
 
-        newEditBtn.textContent = isFreeze ? 'Jadikan Pengeluaran' : 'Edit';
-        newEditBtn.addEventListener('click', () => {
-            if (isFreeze) confirmResolution(t, true);
-            else openEditTransactionPage(t);
-        });
+        newEditBtn.textContent = 'Edit';
+        newEditBtn.addEventListener('click', () => window.openEditTransactionPage(t));
+        const spendBtn = document.getElementById('detailSpendBtn');
+        spendBtn.hidden = !isFreeze;
+        spendBtn.style.display = isFreeze ? 'block' : 'none';
+        spendBtn.onclick = isFreeze ? () => confirmResolution(t, true) : null;
 
         // Simpler delete click listener: just set global state and show modal
         const newDelBtn = delBtn.cloneNode(true);
@@ -770,8 +771,15 @@ async function initApp() {
     }
 
     // Global function to open NEW Edit Page view (matching screenshot)
+    let editSnapshot = null;
     window.openEditTransactionPage = function(t) {
-        if (t.tipe === 'bekukan') return;
+        if (!window.transactionAccount || !transactions.some(row => row.id === t.id && row.tipe === t.tipe)) return;
+        editSnapshot = { owner: window.transactionAccount, id: t.id, nominal: t.nominal, type: t.tipe };
+        const frozen = t.tipe === 'bekukan';
+        document.getElementById('editFrozenLabel').hidden = !frozen;
+        document.getElementById('editTypeOptions').style.display = frozen ? 'none' : 'flex';
+        document.getElementById('editDateTimeGroup').style.display = frozen ? 'none' : 'flex';
+        document.getElementById('editCategoryGroup').style.display = frozen ? 'none' : '';
         document.querySelectorAll('.view').forEach(view => view.classList.remove('active'));
         document.getElementById('edit_transaction_view').classList.add('active');
 
@@ -791,7 +799,7 @@ async function initApp() {
         document.getElementById('editPageTime').value = `${hh}:${min}`;
 
         // Set type
-        setEditPageType(t.tipe || 'pengeluaran');
+        window.setEditPageType(t.tipe || 'pengeluaran');
 
         // Set selected dropdown category value
         const editPageSelect = document.getElementById('editPageCategorySelect');
@@ -818,53 +826,50 @@ async function initApp() {
     // Submit Action for the Edit Page View
     window.submitEditForm = async function() {
         const id = document.getElementById('editPageTxId').value;
-        if (!window.transactionAccount || !transactions.some(t => t.id === id && t.tipe !== 'bekukan')) return;
-        const amountRaw = document.getElementById('editPageAmount').value;
-        const nominal = Number(amountRaw.replace(/\D/g, ''));
-        const tipe = document.getElementById('editPageTxType').value;
-        const kategori = document.getElementById('editPageCategorySelect').value; // Read directly from dropdown
+        const snapshot = editSnapshot;
+        const owner = window.transactionAccount;
+        const submitBtn = document.getElementById('editPageSubmitBtn');
+        if (!owner || snapshot?.owner !== owner || snapshot.id !== id || submitBtn.disabled) return;
+        const frozen = snapshot.type === 'bekukan';
+        const nominal = Number(document.getElementById('editPageAmount').value.replace(/\D/g, ''));
+        const tipe = frozen ? 'bekukan' : document.getElementById('editPageTxType').value;
+        if (!frozen && !['pemasukan', 'pengeluaran'].includes(tipe)) return;
         const deskripsi = document.getElementById('editPageDescription').value.trim() || 'Tanpa Keterangan';
-        
-        const dateVal = document.getElementById('editPageDate').value;
-        const timeVal = document.getElementById('editPageTime').value;
 
         if (!Number.isSafeInteger(nominal) || nominal <= 0) {
             alert('Nominal tidak valid!');
             return;
         }
-
         if (usesFrozenFunds([...transactions.filter(t => t.id !== id), { tipe, nominal }])) {
             alert('Saldo tersedia tidak cukup. Lepas saldo beku terlebih dahulu bila perlu.');
             return;
         }
-
-        const submitBtn = document.getElementById('editPageSubmitBtn');
-        submitBtn.textContent = 'Menyimpan...';
-        submitBtn.disabled = true;
-
-        // Construct ISO Date with timezone offset compatibility
-        const created_at = new Date(`${dateVal}T${timeVal}:00`).toISOString();
-
-        const { error } = await sb.from('transactions').update({
-            deskripsi, nominal, tipe, kategori, created_at
-        }).eq('id', id).eq('user_id', window.transactionAccount);
-
-        submitBtn.textContent = 'Simpan Perubahan';
-        submitBtn.disabled = false;
-
-        if (error) {
-            alert('Gagal menyimpan: ' + error.message);
-            return;
+        const changes = { deskripsi, nominal };
+        if (!frozen) {
+            const dateVal = document.getElementById('editPageDate').value;
+            const timeVal = document.getElementById('editPageTime').value;
+            const date = new Date(`${dateVal}T${timeVal}:00`);
+            if (!Number.isFinite(date.getTime())) { alert('Tanggal atau waktu tidak valid.'); return; }
+            Object.assign(changes, { tipe, kategori: document.getElementById('editPageCategorySelect').value, created_at: date.toISOString() });
         }
 
-        await fetchAndRender();
-        
-        // Return to Detail page and update its display
-        const { data: updatedTx } = await sb.from('transactions').select('*').eq('id', id).single();
-        if (updatedTx) {
-            openTransactionDetailPage(updatedTx);
-        } else {
-            closeDetailPage();
+        submitBtn.textContent = 'Menyimpan...';
+        submitBtn.disabled = true;
+        try {
+            const { data, error } = await sb.from('transactions').update(changes)
+                .eq('id', id).eq('user_id', owner).eq('tipe', snapshot.type).eq('nominal', snapshot.nominal).select('id');
+            if (error) throw error;
+            await fetchAndRender();
+            if (window.transactionAccount !== owner || editSnapshot !== snapshot) return;
+            const updatedTx = transactions.find(t => t.id === id);
+            if (updatedTx) window.openTransactionDetailPage(updatedTx);
+            else closeDetailPage();
+            if (!data?.length) alert('Transaksi sudah berubah atau tidak ditemukan. Saldo sudah dimuat ulang.');
+        } catch (error) {
+            alert('Gagal menyimpan: ' + error.message);
+        } finally {
+            submitBtn.textContent = 'Simpan Perubahan';
+            submitBtn.disabled = false;
         }
     };
 

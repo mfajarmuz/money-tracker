@@ -27,12 +27,12 @@ test('dashboard, save form, report and release share the same ledger', async () 
         rows.unshift(expense);
         return { data: expense.id, error: null };
     }, auth: { getUser: async () => ({ data: { user } }) }, from(table) {
-        let id, owner, type, action = 'read', records;
-        return { select() { return this; }, eq(key, val) { if (key === 'user_id') owner = val; else if (key === 'tipe') type = val; else id = val; return this; }, order() { return this; }, range() { return this; },
+        let id, owner, type, expected, action = 'read', records;
+        return { select() { return this; }, eq(key, val) { if (key === 'user_id') owner = val; else if (key === 'tipe') type = val; else if (key === 'nominal') expected = val; else id = val; return this; }, order() { return this; }, range() { return this; },
             insert(val) { action = 'insert'; records = val; return this; }, delete() { action = 'delete'; return this; }, update(val) { action = 'update'; records = val; return this; },
             then(resolve) {
                 if (action === 'insert') rows.unshift(...records.map(row => ({ ...row, id: String(rows.length + 1) })));
-                const index = rows.findIndex(row => row.id === id && row.user_id === owner && row.tipe === type);
+                const index = rows.findIndex(row => row.id === id && row.user_id === owner && row.tipe === type && (expected === undefined || row.nominal === expected));
                 if (index !== -1 && action === 'delete') rows.splice(index, 1);
                 if (index !== -1 && action === 'update') Object.assign(rows[index], records);
                 const data = action === 'delete' || action === 'update' ? (index < 0 ? [] : [{ id }])
@@ -92,16 +92,32 @@ test('dashboard, save form, report and release share the same ledger', async () 
     const frozenId = rows[0].id;
     get('frozenBalanceItems').querySelector('button').click();
     get('detailEditBtn').click();
+    assert.equal(get('editFrozenLabel').hidden, false);
+    assert.equal(get('editTypeOptions').style.display, 'none');
+    get('editPageTxType').value = 'pengeluaran';
+    get('editPageAmount').value = '1000001';
+    await window.submitEditForm();
+    assert.match(alerts.pop(), /Saldo tersedia tidak cukup/);
+    assert.equal(rows[0].nominal, 200000);
+    get('editPageAmount').value = '225000';
+    get('editPageDescription').value = 'Dana cadangan';
+    await window.submitEditForm();
+    assert.equal(rows[0].tipe, 'bekukan');
+    assert.equal(rows[0].deskripsi, 'Dana cadangan');
+    assert.equal(digits('frozenBalance'), 225000);
+    assert.equal(digits('availableBalance'), 775000);
+    assert.equal(digits('totalSaldo'), 1000000);
+    get('detailSpendBtn').onclick();
     assert.equal(get('btnConfirmDeleteAction').textContent, 'Jadikan Pengeluaran');
     const amount = get('frozenExpenseAmount');
-    assert.equal(amount.value, '200000');
-    for (const invalid of ['0', '-1', '200001', '1.25']) {
+    assert.equal(amount.value, '225000');
+    for (const invalid of ['0', '-1', '225001', '1.25']) {
         amount.value = invalid;
         get('btnConfirmDeleteAction').click();
         assert.equal(amount.getAttribute('aria-invalid'), 'true');
     }
     assert.equal(rpcCalls, 0);
-    amount.value = '75000';
+    amount.value = '100000';
     amount.dispatchEvent(new window.Event('input'));
     assert.match(get('frozenExpenseRemaining').textContent, /125\.000/);
     get('btnConfirmDeleteAction').click();
@@ -110,7 +126,7 @@ test('dashboard, save form, report and release share the same ledger', async () 
     assert.equal(rows.find(row => row.id === frozenId).tipe, 'bekukan');
     assert.equal(rows.length, 4);
     assert.equal(digits('frozenBalance'), 125000);
-    assert.equal(digits('availableBalance'), 800000);
-    assert.equal(digits('totalSaldo'), 925000);
-    assert.equal(digits('summaryPengeluaran'), 75000);
+    assert.equal(digits('availableBalance'), 775000);
+    assert.equal(digits('totalSaldo'), 900000);
+    assert.equal(digits('summaryPengeluaran'), 100000);
 });
