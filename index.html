@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Money Tracker</title>
     <link rel="stylesheet" href="vendor/bootstrap-grid.min.css">
-    <link rel="stylesheet" href="style.css?v=freeze-2">
+    <link rel="stylesheet" href="style.css?v=summary-period-1">
     <link rel="stylesheet" href="adaptive.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 </head>
@@ -66,7 +66,11 @@
                         <div><span><i class="fa-solid fa-wallet" aria-hidden="true"></i> Saldo Tercatat</span><strong id="totalSaldo">—</strong></div>
                     </div>
 
-                    <div class="header-stats">
+                    <div class="dashboard-summary-controls" role="group" aria-label="Periode pemasukan dan pengeluaran">
+                        <button type="button" id="dashboardSummaryMonth" aria-pressed="true">Bulan Ini</button>
+                        <button type="button" id="dashboardSummaryAll" aria-pressed="false">Semua Waktu</button>
+                    </div>
+                    <div class="header-stats" aria-live="polite" aria-atomic="true">
                         <div class="stat-box income-stat">
                             <i class="fa-solid fa-arrow-down"></i>
                             <div>
@@ -752,7 +756,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js"></script>
     <script src="balance.js?v=freeze-1"></script>
-    <script src="app.js?v=freeze-4"></script>
+    <script src="app.js?v=summary-period-1"></script>
     <script src="adaptive.js" defer></script>
     <script>
         function openNotesView() {

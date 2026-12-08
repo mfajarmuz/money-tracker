@@ -129,4 +129,39 @@ test('dashboard, save form, report and release share the same ledger', async () 
     assert.equal(digits('availableBalance'), 775000);
     assert.equal(digits('totalSaldo'), 900000);
     assert.equal(digits('summaryPengeluaran'), 100000);
+
+    // Dates are calendar-month boundaries in the same local timezone used by the app.
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), 1);
+    const next = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+    const tx = (id, tipe, nominal, date) => ({ id, tipe, nominal, created_at: new Date(date).toISOString(), user_id: user.id });
+    rows.splice(0, rows.length,
+        tx('current-income', 'pemasukan', 10000, start),
+        tx('current-expense', 'pengeluaran', 3000, +next - 1),
+        tx('previous-income', 'pemasukan', 40000, +start - 1),
+        tx('previous-expense', 'pengeluaran', 7000, +start - 1),
+        tx('future-expense', 'pengeluaran', 8000, next),
+        tx('frozen', 'bekukan', 1500, start)
+    );
+    await run('initApp()');
+    const month = get('dashboardSummaryMonth');
+    const all = get('dashboardSummaryAll');
+    assert.equal(month.getAttribute('aria-pressed'), 'true');
+    assert.equal(digits('headerPemasukan'), 10000);
+    assert.equal(digits('headerPengeluaran'), 3000);
+    const snapshot = ['totalSaldo', 'availableBalance', 'frozenBalance', 'summaryPemasukan', 'summaryPengeluaran', 'historyTableBody'].map(id => get(id).textContent);
+    all.click();
+    assert.equal(all.getAttribute('aria-pressed'), 'true');
+    assert.equal(month.getAttribute('aria-pressed'), 'false');
+    assert.equal(digits('headerPemasukan'), 50000);
+    assert.equal(digits('headerPengeluaran'), 18000);
+    assert.deepEqual(['totalSaldo', 'availableBalance', 'frozenBalance', 'summaryPemasukan', 'summaryPengeluaran', 'historyTableBody'].map(id => get(id).textContent), snapshot);
+    await run('initApp()');
+    assert.equal(digits('headerPengeluaran'), 18000);
+    month.click();
+    assert.equal(digits('headerPengeluaran'), 3000);
+    rows.splice(0, 2);
+    await run('initApp()');
+    assert.equal(digits('headerPemasukan'), 0);
+    assert.equal(digits('headerPengeluaran'), 0);
 });

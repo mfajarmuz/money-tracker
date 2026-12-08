@@ -1099,6 +1099,34 @@ body {
     justify-content: center;
 }
 /* Dashboard Header Stats */
+.dashboard-summary-controls {
+    display: flex;
+    gap: 4px;
+    padding: 4px;
+    margin-top: 12px;
+    border-radius: 12px;
+    background: rgba(0, 0, 0, .16);
+}
+
+.dashboard-summary-controls button {
+    flex: 1;
+    min-width: 0;
+    min-height: 44px;
+    padding: 6px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: #fff;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.dashboard-summary-controls button[aria-pressed="true"] { background: #fff; color: #172554; }
+.dashboard-summary-controls button:focus-visible { outline: 2px solid #bfdbfe; outline-offset: 2px; }
+#dashboard .dashboard-summary-controls + .header-stats { margin-top: 10px; }
+
 .header-stats {
     display: flex;
     justify-content: space-between;

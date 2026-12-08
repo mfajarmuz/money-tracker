@@ -308,6 +308,35 @@ async function initApp() {
         minimumFractionDigits: 0
     });
 
+    const dashboardMonth = document.getElementById('dashboardSummaryMonth');
+    const dashboardAll = document.getElementById('dashboardSummaryAll');
+    let dashboardSummaryPeriod = 'month';
+
+    function renderDashboardSummary(allBalances = calculateBalances(transactions)) {
+        const isMonthly = dashboardSummaryPeriod === 'month';
+        const now = new Date();
+        const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+        const nextMonthStart = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+        const { income, expense } = isMonthly ? calculateBalances(transactions.filter(t => {
+            if (!t.created_at) return false;
+            const date = new Date(t.created_at);
+            return date >= monthStart && date < nextMonthStart;
+        })) : allBalances;
+        dashboardMonth.setAttribute('aria-pressed', String(isMonthly));
+        dashboardAll.setAttribute('aria-pressed', String(!isMonthly));
+        document.getElementById('headerPemasukan').textContent = formatter.format(income);
+        document.getElementById('headerPengeluaran').textContent = formatter.format(expense);
+    }
+
+    dashboardMonth.addEventListener('click', () => {
+        dashboardSummaryPeriod = 'month';
+        renderDashboardSummary();
+    });
+    dashboardAll.addEventListener('click', () => {
+        dashboardSummaryPeriod = 'all';
+        renderDashboardSummary();
+    });
+
     // Setup Filter Listeners
     const filterBtns = document.querySelectorAll('.time-filter-btn');
     filterBtns.forEach(btn => {
@@ -337,7 +366,7 @@ async function initApp() {
         if (tableBody) tableBody.innerHTML = '';
 
         const balances = calculateBalances(transactions);
-        const { income: totalPemasukan, expense: totalPengeluaran } = balances;
+
 
         // Render only the first 6 recent transactions to the dashboard list
         transactions.slice(0, 6).forEach(t => {
@@ -424,10 +453,7 @@ async function initApp() {
             }
         });
 
-        const headIn = document.getElementById('headerPemasukan');
-        const headOut = document.getElementById('headerPengeluaran');
-        if (headIn) headIn.textContent = formatter.format(totalPemasukan);
-        if (headOut) headOut.textContent = formatter.format(totalPengeluaran);
+        renderDashboardSummary(balances);
         if (sumPemasukanEl) sumPemasukanEl.textContent = formatter.format(reportPemasukan);
         if (sumPengeluaranEl) sumPengeluaranEl.textContent = formatter.format(reportPengeluaran);
         if (sumTransaksiEl) sumTransaksiEl.textContent = formatter.format(reportPemasukan - reportPengeluaran);

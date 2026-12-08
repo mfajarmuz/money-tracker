@@ -42,6 +42,13 @@ function stubSupabase() {
                 insert(values) { action = 'insert'; payload = values; return this; },
                 update(values) { action = 'update'; payload = values; return this; },
                 then(resolve) {
+                    if (table === 'transactions') {
+                        const now = new Date();
+                        const start = new Date(now.getFullYear(), now.getMonth(), 1);
+                        const old = new Date(+start - 1);
+                        const tx = (id, tipe, nominal, date) => ({ id, tipe, nominal, created_at: date.toISOString(), user_id: 'alpha', deskripsi: id });
+                        return resolve({ data: [tx('income', 'pemasukan', 1000, start), tx('expense', 'pengeluaran', 200, start), tx('past', 'pengeluaran', 100, old), tx('frozen', 'bekukan', 50, start)].filter(matches), error: null });
+                    }
                     if (table !== 'notes') return resolve({ data: [], error: null });
                     if (window.fixtureOffline) return resolve({ error: { message: 'fixture offline' } });
                     let data = fixture.filter(matches);
@@ -86,6 +93,25 @@ function stubSupabase() {
         };
         await page.goto(base);
         await page.locator('#mainContent').waitFor({ state: 'visible' });
+        const expense = page.locator('#headerPengeluaran');
+        const month = page.getByRole('button', { name: 'Bulan Ini', exact: true }).and(page.locator('#dashboardSummaryMonth'));
+        const all = page.getByRole('button', { name: 'Semua Waktu', exact: true });
+        await page.waitForFunction(() => document.getElementById('headerPengeluaran').textContent.endsWith('200'));
+        assert.equal(await month.getAttribute('aria-pressed'), 'true');
+        const saldo = await page.locator('#availableBalance').textContent();
+        for (const width of [320, 375, 768, 1440]) {
+            await page.setViewportSize({ width, height: 810 });
+            assert.equal(await all.evaluate(el => el.getBoundingClientRect().right <= window.innerWidth && el.offsetHeight >= 44), true);
+        }
+        await all.focus();
+        await all.press('Enter');
+        assert.match(await expense.textContent(), /300$/);
+        assert.equal(await all.getAttribute('aria-pressed'), 'true');
+        assert.equal(await page.locator('#availableBalance').textContent(), saldo);
+        await page.reload();
+        await page.waitForFunction(() => document.getElementById('headerPengeluaran').textContent.endsWith('200'));
+        assert.equal(await month.getAttribute('aria-pressed'), 'true');
+        await page.setViewportSize({ width: 375, height: 810 });
         assert.equal(await pinned.count(), 1, 'dashboard must contain the pinned section');
         assert.equal(await pinned.isVisible(), false, 'hide empty section');
         await open();
